@@ -1,7 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import maplibregl from "maplibre-gl";
-import type { LocationPoint, SelectionMode } from "../types/map";
+import type {
+  LocationPoint,
+  LocationSuggestion,
+  SelectionMode,
+} from "../types/map";
 import { fetchRoute } from "../services/routeService";
+import { reverseGeocode } from "../services/geocodingService";
 
 const TEHRAN_CENTER: [number, number] = [51.389, 35.6892];
 
@@ -26,6 +31,9 @@ export function useRideMap() {
 
   const [distance, setDistance] = useState<number | null>(null);
   const [duration, setDuration] = useState<number | null>(null);
+
+  const [isRouteLoading, setIsRouteLoading] = useState(false);
+  const [routeError, setRouteError] = useState("");
 
   const changeSelectionMode = (mode: SelectionMode) => {
     selectionModeRef.current = mode;
@@ -97,17 +105,94 @@ export function useRideMap() {
     pickupPoint: LocationPoint,
     destinationPoint: LocationPoint,
   ) => {
-    fitMapToPoints(map, pickupPoint, destinationPoint);
+    try {
+      setIsRouteLoading(true);
+      setRouteError("");
 
-    const route = await fetchRoute(pickupPoint, destinationPoint);
+      fitMapToPoints(map, pickupPoint, destinationPoint);
 
-    const coordinates = route.features[0].geometry.coordinates;
-    drawRoute(map, coordinates);
+      const route = await fetchRoute(pickupPoint, destinationPoint);
 
-    const summary = route.features[0].properties.summary;
+      const coordinates = route.features?.[0]?.geometry?.coordinates;
+      const summary = route.features?.[0]?.properties?.summary;
 
-    setDistance(summary.distance);
-    setDuration(summary.duration);
+      if (!coordinates || !summary) {
+        throw new Error("Route data is empty");
+      }
+
+      drawRoute(map, coordinates);
+
+      setDistance(summary.distance);
+      setDuration(summary.duration);
+    } catch (error) {
+      console.error(error);
+      setRouteError("Could not calculate route. Please try again.");
+    } finally {
+      setIsRouteLoading(false);
+    }
+  };
+
+  const selectLocationFromSuggestion = async (
+    mode: SelectionMode,
+    suggestion: LocationSuggestion,
+  ) => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const selectedLocation: LocationPoint = {
+      lng: suggestion.lng,
+      lat: suggestion.lat,
+      address: suggestion.label,
+    };
+
+    if (mode === "pickup") {
+      pickupRef.current = selectedLocation;
+      setPickup(selectedLocation);
+
+      if (pickupMarkerRef.current) {
+        pickupMarkerRef.current.setLngLat([suggestion.lng, suggestion.lat]);
+      } else {
+        pickupMarkerRef.current = new maplibregl.Marker({
+          color: "#111827",
+        })
+          .setLngLat([suggestion.lng, suggestion.lat])
+          .addTo(map);
+      }
+
+      if (destinationRef.current) {
+        await updateRoute(map, selectedLocation, destinationRef.current);
+      } else {
+        map.flyTo({
+          center: [suggestion.lng, suggestion.lat],
+          zoom: 15,
+        });
+      }
+
+      changeSelectionMode("destination");
+      return;
+    }
+
+    destinationRef.current = selectedLocation;
+    setDestination(selectedLocation);
+
+    if (destinationMarkerRef.current) {
+      destinationMarkerRef.current.setLngLat([suggestion.lng, suggestion.lat]);
+    } else {
+      destinationMarkerRef.current = new maplibregl.Marker({
+        color: "#ef4444",
+      })
+        .setLngLat([suggestion.lng, suggestion.lat])
+        .addTo(map);
+    }
+
+    if (pickupRef.current) {
+      await updateRoute(map, pickupRef.current, selectedLocation);
+    } else {
+      map.flyTo({
+        center: [suggestion.lng, suggestion.lat],
+        zoom: 15,
+      });
+    }
   };
 
   useEffect(() => {
@@ -137,7 +222,13 @@ export function useRideMap() {
       const { lng, lat } = event.lngLat;
 
       if (selectionModeRef.current === "pickup") {
-        const newPickup = { lng, lat };
+        const selectedPickup = { lng, lat };
+        const pickupAddress = await reverseGeocode(selectedPickup);
+
+        const newPickup = {
+          ...selectedPickup,
+          address: pickupAddress,
+        };
 
         pickupRef.current = newPickup;
         setPickup(newPickup);
@@ -160,7 +251,13 @@ export function useRideMap() {
         return;
       }
 
-      const newDestination = { lng, lat };
+      const selectedDestination = { lng, lat };
+      const destinationAddress = await reverseGeocode(selectedDestination);
+
+      const newDestination = {
+        ...selectedDestination,
+        address: destinationAddress,
+      };
 
       destinationRef.current = newDestination;
       setDestination(newDestination);
@@ -201,5 +298,8 @@ export function useRideMap() {
     duration,
     selectionMode,
     changeSelectionMode,
+    selectLocationFromSuggestion,
+    isRouteLoading,
+    routeError,
   };
 }

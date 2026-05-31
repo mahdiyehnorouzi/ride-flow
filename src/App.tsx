@@ -12,7 +12,10 @@ function App() {
     destination,
     distance,
     duration,
+    isRouteLoading,
+    routeError,
     changeSelectionMode,
+    selectLocationFromSuggestion,
   } = useRideMap();
 
   return (
@@ -24,7 +27,10 @@ function App() {
         destination={destination}
         distance={distance}
         duration={duration}
+        isRouteLoading={isRouteLoading}
+        routeError={routeError}
         onChangeSelectionMode={changeSelectionMode}
+        onSelectLocation={selectLocationFromSuggestion}
       />
     </main>
   );
